@@ -1,0 +1,111 @@
+name: Dev release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Package and publish rolling dev prerelease
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Download ARM64 writer objects
+        uses: actions/download-artifact@v8
+        with:
+          name: fs-arm64-writers
+          path: fs/arm64
+
+      - name: Download built ARM64 driver package
+        uses: actions/download-artifact@v8
+        with:
+          name: winvdisks-arm64-unsigned
+          path: /tmp/wvd-bin
+
+      - name: Install p7zip
+        run: |
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends p7zip-full
+          fi
+
+      - name: Assemble release bundle and publish rolling dev prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rel_dir="/tmp/wvd-release"
+          rm -rf "$rel_dir"
+          bash release.sh "$rel_dir" /tmp/wvd-bin
+
+          drv_ver="$(sed -n 's/^#define WVD_VERSION_STRING "\([^"]*\)".*/\1/p' include/wvd_version.h)"
+          date_prefix="$(date -u +%y.%m.%d)"
+          ver_re="-${date_prefix//./\\.}\\.([0-9]{2})\\.7z$"
+          max_seq=0
+          while IFS= read -r name; do
+            if [[ "$name" =~ $ver_re ]]; then
+              seq=$((10#${BASH_REMATCH[1]}))
+              if (( seq > max_seq )); then
+                max_seq=$seq
+              fi
+            fi
+          done < <(gh release view dev --json assets -q '.assets[].name' 2>/dev/null || true)
+          ver="${date_prefix}.$(printf '%02d' $((max_seq + 1)))"
+
+          archive="/tmp/winvdisks-arm64-${ver}.7z"
+          sha_file="${archive}.sha256"
+          rm -f "$archive" "$sha_file"
+          ( cd "$rel_dir" && 7z a -t7z -mx=9 "$archive" . >/dev/null )
+          ( cd /tmp && sha256sum "$(basename "$archive")" > "$sha_file" )
+          archive_size="$(du -h "$archive" | awk '{print $1}')"
+
+          notes="/tmp/release-notes.md"
+          {
+            echo "## winvdisks dev build (${ver})"
+            echo
+            echo "- **Driver version**: \`${drv_ver}\`"
+            echo "- **Commit**: [\`${GITHUB_SHA::12}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})"
+            echo "- **Built at**: \`$(date -u +%FT%TZ)\`"
+            echo "- **Archive**: \`$(basename "$archive")\` (${archive_size})"
+            echo "- **Signing**: Unsigned CI build (sign drivers before installing on Windows ARM64)"
+            echo
+            echo "### Contents"
+            echo "- \`bin/\`: \`winvdisks.sys\`, \`wvdufs.sys\`, \`wvdhide.sys\`, \`wvdctl.exe\`, INF files"
+            echo "- \`licenses/\`: GPL-2.0, MIT, zlib, zstd, Unicode data notice, and collected copyrights"
+            echo "- \`winvdisks-source.tar.gz\`: exact corresponding source archive with \`COMMITS\`"
+            echo "- \`SHA256SUMS\`: checksums for all files inside the bundle"
+            echo
+            echo "### SHA-256"
+            echo '```text'
+            cat "$sha_file"
+            cat "$rel_dir/SHA256SUMS"
+            echo '```'
+          } > "$notes"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f dev "$GITHUB_SHA"
+          git push -f origin refs/tags/dev
+
+          gh release delete dev --yes --cleanup-tag=false || true
+          gh release create dev "$archive" "$sha_file" \
+            --prerelease \
+            --title "dev - ${ver} (${GITHUB_SHA::7})" \
+            --notes-file "$notes"

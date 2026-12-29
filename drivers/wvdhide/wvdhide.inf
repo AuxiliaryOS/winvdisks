@@ -1,0 +1,64 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; The disk with the decrypted userdata: Windows' own disk driver, and wvdhide.sys above it, which keeps it for the images on it.
+; Without this package Windows takes disk.inf for it, as for any other disk, and the filter goes with the package.
+; The physical LUNs, too, while wvdufs.sys gives them this vendor and product (Parameters\Device\HideLuns).
+; No other disk is named here: not by class, only by the vendor and product of these.
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = DiskDrive
+ClassGuid   = {4D36E967-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 12/29/2026,1.0.21.0
+CatalogFile = wvdhide.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+Files = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+wvdhide.sys = 1
+
+[Manufacturer]
+; AddFilter is there from 1903 on, ExAllocatePool2 from 2004 on.
+%Provider% = Models,NTarm64.10.0...19041
+
+[Models.NTarm64.10.0...19041]
+%Desc% = Install, SCSI\DiskClassFunAndroid_userdata
+%Lun%  = Install, SCSI\DiskClassFunUFS_LUN_________
+
+[Install.NT]
+Include   = disk.inf
+Needs     = disk_install.NT
+CopyFiles = Files
+
+[Files]
+wvdhide.sys
+
+[Install.NT.Services]
+Include    = disk.inf
+Needs      = disk_install.NT.Services
+AddService = wvdhide, , Service
+
+; A device filter: below partmgr.sys, which is a filter of the whole class.
+[Install.NT.Filters]
+AddFilter = wvdhide, , Filter
+
+[Filter]
+FilterPosition = Upper
+
+[Service]
+DisplayName    = %Desc%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+LoadOrderGroup = PnP Filter
+ServiceBinary  = %13%\wvdhide.sys
+
+[Strings]
+Provider = "ClassFun"
+Disk     = "wvdhide driver"
+Desc     = "AuxiliaryOS Storage of Virtual Disks"
+Lun      = "AuxiliaryOS Universal Flash Storage Unit"

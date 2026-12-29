@@ -1,0 +1,191 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  linux-writers:
+    name: Linux ARM64 writers (clang-21)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Cache ARM64 ext4/f2fs writers
+        id: cache-writers
+        uses: actions/cache@v6
+        with:
+          path: fs/arm64
+          key: >-
+            wvd-arm64-writers-clang21-${{ hashFiles('fs/e4/**', 'fs/f2/**', 'fs/shim/**', 'fs/km/**', 'fs/mkkm.sh', 'fs/vol*.c', 'fs/vol*.h', 'core/*.h') }}
+
+      - name: Install clang-21
+        if: steps.cache-writers.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | \
+            sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | \
+            sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21 llvm-21
+          mkdir -p "$HOME/.local/bin"
+          ln -sf /usr/bin/clang-21 "$HOME/.local/bin/clang"
+          ln -sf /usr/bin/llvm-nm-21 "$HOME/.local/bin/llvm-nm"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build ARM64 ext4/f2fs writers
+        if: steps.cache-writers.outputs.cache-hit != 'true'
+        run: |
+          clang --version
+          bash fs/mkkm.sh fs/arm64
+
+      - name: Verify ARM64 writer manifest
+        run: bash fs/mkkm.sh -c
+
+      - name: Upload ARM64 writer objects
+        uses: actions/upload-artifact@v7
+        with:
+          name: fs-arm64-writers
+          path: fs/arm64/
+          retention-days: 1
+          if-no-files-found: error
+
+  linux-host-tests:
+    name: Linux host tests (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install host test dependencies & ccache
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc make ccache python3 qemu-utils e2fsprogs f2fs-tools dosfstools ntfs-3g
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: wvd-ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            wvd-ccache-${{ runner.os }}-
+
+      - name: Cache format test fixtures
+        id: cache-fixtures
+        uses: actions/cache@v6
+        with:
+          path: /tmp/wvd-fixtures
+          key: wvd-fixtures-${{ hashFiles('tests/host/make_fixtures.py') }}
+
+      - name: Build host writers & test binary (ASan/UBSan)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: "512M"
+          CCACHE_SLOPPINESS: "time_macros,include_file_mtime,include_file_ctime"
+        run: |
+          ccache -z
+          bash fs/mkv.sh
+          bash tests/host/build.sh /tmp/wvd-out
+          ccache -s
+
+      - name: Generate format fixtures
+        if: steps.cache-fixtures.outputs.cache-hit != 'true'
+        run: python3 tests/host/make_fixtures.py /tmp/wvd-fixtures
+
+      - name: Run format, oneshot, GPT & grow-ahead host tests
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_COMPRESS: "true"
+        run: |
+          bash tests/host/run.sh /tmp/wvd-out/wvdtest /tmp/wvd-fixtures 100 1
+          cc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -DWVD_TESTING -Icore \
+            tests/host/vhdx_oneshot.c /tmp/wvd-out/wvdcore.a \
+            -o /tmp/wvd-out/vhdx_oneshot
+          mkdir -p /tmp/wvd-out/oneshot-root
+          qemu-img create -q -f vhdx -o subformat=dynamic,block_size=1M /tmp/wvd-out/oneshot-root/test.vhdx 16M
+          truncate -s 128M /tmp/wvd-out/oneshot-probe.ext4
+          mkfs.ext4 -q -F -O ^orphan_file -d /tmp/wvd-out/oneshot-root /tmp/wvd-out/oneshot-probe.ext4
+          cp /tmp/wvd-out/oneshot-probe.ext4 /tmp/wvd-out/oneshot-trig.ext4
+          /tmp/wvd-out/vhdx_oneshot /tmp/wvd-out/oneshot-probe.ext4 /tmp/wvd-out/oneshot-trig.ext4
+          bash tests/host/gpt.sh /tmp/wvd-gpt
+          bash tests/host/vseq.sh . /tmp/wvd-out /tmp/wvd-vseq files
+
+  windows-host:
+    name: Windows x64 host build
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build Windows x64 host test runner
+        shell: pwsh
+        run: .\build.ps1 host -Out build-host
+
+  windows-drivers:
+    name: Windows ARM64 drivers & wvdctl
+    runs-on: windows-2022
+    needs: linux-writers
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Download ARM64 writer objects
+        uses: actions/download-artifact@v8
+        with:
+          name: fs-arm64-writers
+          path: fs/arm64
+
+      - name: Inspect preinstalled WDK
+        shell: pwsh
+        run: |
+          $kitsInc = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          $versions = Get-ChildItem $kitsInc -Directory -Filter '10.*' |
+            Where-Object { Test-Path (Join-Path $_.FullName 'km\ntddk.h') } |
+            Sort-Object { [version]$_.Name } -Descending
+          if (-not $versions) { throw "No WDK km\ntddk.h found under $kitsInc" }
+          Write-Host "Available WDK versions: $($versions.Name -join ', ')"
+
+      - name: Build ARM64 driver package (unsigned)
+        shell: pwsh
+        run: .\build.ps1 package -Out build-pkg
+
+      - name: Upload unsigned ARM64 driver package
+        uses: actions/upload-artifact@v7
+        with:
+          name: winvdisks-arm64-unsigned
+          path: |
+            build-pkg/winvdisks.sys
+            build-pkg/winvdisks.inf
+            build-pkg/wvdufs.sys
+            build-pkg/wvdufs.inf
+            build-pkg/wvdhide.sys
+            build-pkg/wvdhide.inf
+            build-pkg/wvdctl.exe
+          if-no-files-found: error

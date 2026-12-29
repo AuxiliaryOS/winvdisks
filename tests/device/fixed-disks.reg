@@ -1,0 +1,22 @@
+Windows Registry Editor Version 5.00
+
+; vioscsi.sys says of every disk that it can be removed. Windows takes such a disk for a portable one, and partmgr.sys leaves portable disks
+; out of what it is strict with on a machine with a processor of Qualcomm (PmEnforceService). A tablet's disks are not portable. The
+; kernel reads this once, when it starts, so it has to be in the hive before.
+; hivexregedit makes no key without the one above it.
+
+[\ControlSet001\Control\DeviceOverrides]
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskClassFun]
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskClassFun\LocationPaths]
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskClassFun\LocationPaths\*]
+"Removable"=dword:00000000
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskSAMSUNG_]
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskSAMSUNG_\LocationPaths]
+
+[\ControlSet001\Control\DeviceOverrides\SCSI#DiskSAMSUNG_\LocationPaths\*]
+"Removable"=dword:00000000

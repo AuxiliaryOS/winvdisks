@@ -1,0 +1,82 @@
+; SPDX-License-Identifier: GPL-2.0-or-later AND MIT
+;
+; wvdufs.inf, from external/winufs/packaging/winufs.inf
+; SM8750 Windows ARM64 UFS
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = SCSIAdapter
+ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer   = 12/29/2026,1.0.21.0
+CatalogFile = wvdufs.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+wvdufs.sys = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%ManufacturerName% = UkeUfsModels,NTarm64.10.0...16299
+
+[UkeUfsModels.NTarm64.10.0...16299]
+%UkeUfs.DeviceDesc% = UkeUfs_Inst, ACPI\CLFN0011
+
+[UkeUfs_Inst.NT]
+CopyFiles = UkeUfs_CopyFiles
+FeatureScore = 0x70
+
+[UkeUfs_CopyFiles]
+wvdufs.sys,,,0x00000100
+
+[UkeUfs_Inst.NT.HW]
+AddReg = UkeUfs_HwParams
+
+[UkeUfs_HwParams]
+HKR,, "HighSpeedGearMode", 0x00010001, 5
+HKR,, "HSSeries",          0x00010001, 2
+HKR,, "NumLanes",          0x00010001, 2
+HKR,, "ReadOnlyMode",      0x00010001, 1
+
+[UkeUfs_Inst.NT.Services]
+AddService = wvdufs, 0x00000002, UkeUfs_Service_Inst
+
+[UkeUfs_Service_Inst]
+DisplayName    = %UkeUfs.ServiceDesc%
+ServiceType    = 1 ; SERVICE_KERNEL_DRIVER
+StartType      = 0 ; SERVICE_BOOT_START
+ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\wvdufs.sys
+LoadOrderGroup = SCSI Miniport
+AddReg         = UkeUfs_ServiceParams
+
+[UkeUfs_ServiceParams]
+HKR, "Parameters",        "BusType",           0x00010001, 0x13
+HKR, "Parameters",        "IoTimeoutValue",    0x00010001, 30
+HKR, "Parameters\Device", "HighSpeedGearMode", 0x00010003, 5
+HKR, "Parameters\Device", "HSSeries",          0x00010003, 2
+HKR, "Parameters\Device", "NumLanes",          0x00010003, 2
+HKR, "Parameters\Device", "ReadOnlyMode",      0x00010003, 1
+HKR, "Parameters\Device", "AutoHibern8IdleMs",0x00010003, 150
+; The decrypted userdata is writable (write.c); 0 makes it read only.
+HKR, "Parameters\Device", "UserdataWrite",     0x00010003, 1
+; RPMB (rpmb.c): 0 none for Windows, 1 to read, writes are refused and logged, 2 to write, which cannot be taken back.
+HKR, "Parameters\Device", "Rpmb",              0x00010003, 0
+; 1 hides the physical LUNs (write.c); QcSOCPartition has to be 5487.150.0.0 or newer then, or no firmware is found on them.
+HKR, "Parameters\Device", "HideLuns",          0x00010003, 0
+
+[Strings]
+ProviderName       = "ClassFun"
+ManufacturerName   = "ClassFun"
+DiskName           = "winvdisks SM8750 UFS Driver Disk"
+UkeUfs.DeviceDesc  = "AuxiliaryOS Universal Flash Storage Host Controller for Virtual Disk"
+UkeUfs.ServiceDesc = "AuxiliaryOS UFS StorPort Miniport"

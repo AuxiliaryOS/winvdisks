@@ -1,0 +1,44 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Only for full_boot_test.sh: the virtio-blk disk that the firmware reads, for which Windows has no driver. See latereader.c.
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 12/29/2026,1.0.0.0
+CatalogFile = latereader.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Desc%
+
+[SourceDisksFiles]
+latereader.sys = 1
+
+[Manufacturer]
+%Provider% = Models, NTarm64.10.0...16299
+
+[Models.NTarm64.10.0...16299]
+%Desc% = Install, PCI\VEN_1AF4&DEV_1001
+
+[Install.NT]
+CopyFiles = Files
+
+[Files]
+latereader.sys
+
+[Install.NT.Services]
+AddService = latereader, 2, Service
+
+[Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\latereader.sys
+
+[Strings]
+Provider = "ClassFun"
+Desc     = "winvdisks test: reads during the shutdown"

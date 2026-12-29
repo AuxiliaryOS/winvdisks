@@ -1,0 +1,8 @@
+# Scripts run on Linux: LF also in a checkout on Windows.
+*.sh text eol=lf
+*.py text eol=lf
+*.obj binary
+*.bin binary
+# Read by Windows: stored with CR LF, and nothing converts them, neither git nor the scripts that copy them.
+*.cmd -text
+winpeshl*.ini -text

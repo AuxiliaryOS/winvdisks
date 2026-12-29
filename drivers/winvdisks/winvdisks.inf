@@ -1,0 +1,50 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 12/29/2026,1.0.21.0
+CatalogFile = winvdisks.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+winvdisks.sys = 1
+
+[Manufacturer]
+; ExAllocatePool2 is not in older versions.
+%Provider% = Models,NTarm64.10.0...19041
+
+[Models.NTarm64.10.0...19041]
+%Desc% = Install, ROOT\winvdisks
+
+[Install.NT]
+CopyFiles = Files
+
+[Files]
+winvdisks.sys
+
+[Install.NT.Services]
+AddService = winvdisks, 0x00000002, Service
+
+[Service]
+DisplayName    = %Desc%
+ServiceType    = 1
+; At boot, always: Windows installs the device again during its first setup, and takes this value then. A system that starts from
+; one of our disks would not find it any more (0x7B). Without a boot disk in the registry the driver only creates its bus.
+StartType      = 0
+ErrorControl   = 1
+; Before the disks start: wvdhide.sys hides the disk of the decrypted userdata only when this driver is loaded by then.
+LoadOrderGroup = Boot Bus Extender
+ServiceBinary  = %13%\winvdisks.sys
+
+[Strings]
+Provider = "ClassFun"
+Disk     = "winvdisks driver"
+Desc     = "AuxiliaryOS Virtual Disk Bus"
