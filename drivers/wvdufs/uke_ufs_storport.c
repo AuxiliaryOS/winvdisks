@@ -16,12 +16,53 @@ HW_INTERRUPT UkeUfsInterrupt;
 HW_RESET_BUS UkeUfsResetBus;
 HW_ADAPTER_CONTROL UkeUfsAdapterControl;
 
+static INTERFACE_TYPE WvdMapBusForRange(
+    _In_ PUKE_UFS_EXTENSION Ext,
+    _In_ PPORT_CONFIGURATION_INFORMATION ConfigInfo,
+    _In_ ACCESS_RANGE r,
+    _Out_ PVOID *OutMapped
+) {
+    static const INTERFACE_TYPE fallbacks[2] = { (INTERFACE_TYPE)15 /* PNPBus */, (INTERFACE_TYPE)0 /* Internal */ };
+    INTERFACE_TYPE bus = ConfigInfo->AdapterInterfaceType;
+    PVOID mapped = StorPortGetDeviceBase(
+        Ext,
+        bus,
+        ConfigInfo->SystemIoBusNumber,
+        r.RangeStart,
+        r.RangeLength,
+        FALSE
+    );
+    if (mapped != NULL) {
+        *OutMapped = mapped;
+        return bus;
+    }
+    for (ULONG j = 0; j < 2u; ++j) {
+        if (fallbacks[j] == bus) continue;
+        mapped = StorPortGetDeviceBase(
+            Ext,
+            fallbacks[j],
+            ConfigInfo->SystemIoBusNumber,
+            r.RangeStart,
+            r.RangeLength,
+            FALSE
+        );
+        if (mapped != NULL) {
+            *OutMapped = mapped;
+            return fallbacks[j];
+        }
+    }
+    *OutMapped = NULL;
+    return bus;
+}
+
 static BOOLEAN UkeUfsMapRange(
     _In_ PUKE_UFS_EXTENSION Ext,
-    _Inout_ PPORT_CONFIGURATION_INFORMATION ConfigInfo
+    _Inout_ PPORT_CONFIGURATION_INFORMATION ConfigInfo,
+    _Out_ INTERFACE_TYPE *OutMapBus
 ) {
     ULONG i;
     ULONG count = ConfigInfo->NumberOfAccessRanges;
+    *OutMapBus = ConfigInfo->AdapterInterfaceType;
     if (ConfigInfo->AccessRanges == NULL) {
         return FALSE;
     }
@@ -29,20 +70,15 @@ static BOOLEAN UkeUfsMapRange(
         ACCESS_RANGE r = (*ConfigInfo->AccessRanges)[i];
         if (r.RangeInMemory && r.RangeLength >= SM8750_BAR_MIN &&
             r.RangeStart.QuadPart == SM8750_UFS_BASE) {
-            PVOID mapped = StorPortGetDeviceBase(
-                Ext,
-                ConfigInfo->AdapterInterfaceType,
-                ConfigInfo->SystemIoBusNumber,
-                r.RangeStart,
-                r.RangeLength,
-                FALSE
-            );
+            PVOID mapped = NULL;
+            INTERFACE_TYPE mapBus = WvdMapBusForRange(Ext, ConfigInfo, r, &mapped);
             if (mapped != NULL) {
                 Ext->MmioBase = mapped;
                 Ext->MmioLength = r.RangeLength;
                 if (Sm8750Supported(UkeUfsRegRead(Ext, UFS_REG_VER),
                                     UkeUfsRegRead(Ext, UFS_QCOM_REG_HW_VERSION),
                                     UkeUfsRegRead(Ext, UFS_REG_CAP))) {
+                    *OutMapBus = mapBus;
                     return TRUE;
                 }
                 StorPortFreeDeviceBase(Ext, mapped);
@@ -719,10 +755,16 @@ ULONG UkeUfsFindAdapter(
         ext->DumpData.Config = ext->Config;
     }
 
-    if (!UkeUfsMapRange(ext, ConfigInfo)) {
-        return SP_RETURN_NOT_FOUND;
+    {
+        INTERFACE_TYPE mapBus = ConfigInfo->AdapterInterfaceType;
+        PORT_CONFIGURATION_INFORMATION handoffCfg;
+        if (!UkeUfsMapRange(ext, ConfigInfo, &mapBus)) {
+            return SP_RETURN_NOT_FOUND;
+        }
+        handoffCfg = *ConfigInfo;
+        handoffCfg.AdapterInterfaceType = mapBus;
+        WvdUfsConsumeHandoff(ext, &handoffCfg);
     }
-    WvdUfsConsumeHandoff(ext, ConfigInfo);
 
     ConfigInfo->MaximumTransferLength = ext->MaxTransferLength;
     ConfigInfo->NumberOfPhysicalBreaks =
