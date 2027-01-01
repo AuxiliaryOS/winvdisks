@@ -774,6 +774,9 @@ ULONG UkeUfsFindAdapter(
     ConfigInfo->InitiatorBusId[0] = 0xFFu;
     ConfigInfo->MaximumNumberOfTargets = 1u;
     ConfigInfo->MaximumNumberOfLogicalUnits = 8u;
+    /* Windows 11 Build 26300 storport.sys returns STATUS_NO_MEMORY for IOCTL_STORAGE_RPMB_COMMAND
+     * when SrbType == SRB_TYPE_STORAGE_REQUEST_BLOCK (1). Match storufs.sys and use legacy SRB. */
+    ConfigInfo->SrbType = SRB_TYPE_SCSI_REQUEST_BLOCK;
     ConfigInfo->MaxNumberOfIO = ext->MaxScsiSlots;
     ConfigInfo->MaxIOsPerLun = ext->MaxScsiSlots;
     ConfigInfo->InitialLunQueueDepth = (USHORT)ext->MaxScsiSlots;
@@ -1820,8 +1823,7 @@ ULONG DriverEntry(_In_ PVOID DriverObject, _In_ PVOID RegistryPath) {
                           STOR_FEATURE_DUMP_POINTERS |
                           STOR_FEATURE_DUMP_RESUME_CAPABLE |
                           STOR_FEATURE_DUMP_16_BYTE_ALIGNMENT;
-    init.SrbTypeFlags = SRB_TYPE_FLAG_SCSI_REQUEST_BLOCK |
-                        SRB_TYPE_FLAG_STORAGE_REQUEST_BLOCK;
+    init.SrbTypeFlags = SRB_TYPE_FLAG_SCSI_REQUEST_BLOCK;
 
     return StorPortInitialize(DriverObject, RegistryPath, &init, NULL);
 }
